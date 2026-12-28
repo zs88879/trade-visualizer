@@ -722,17 +722,34 @@ export default function App() {
     }
 
     setIsFetchingHistory(true);
-    const uniqueTickers = [...new Set(trades.map(t => t.ticker.split(' ')[0]))];
-    const newHistory = { ...historicalPrices }; 
+    
+    // Skip option tickers completely — only fetch daily history for stocks/ETFs
+    const uniqueTickers = [
+      ...new Set(
+        trades
+          .filter(t => !isOptionTicker(t.ticker))
+          .map(t => t.ticker.split(' ')[0].trim())
+      )
+    ];
 
-    try {
-      for (let ticker of uniqueTickers) {
-        const cleanTicker = ticker.split(' ')[0];
-        const fetchUrl = import.meta.env.PROD 
-          ? `/api/yahoo/${cleanTicker}?interval=1d&range=1y` 
-          : `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${cleanTicker}?interval=1d&range=1y`)}`;
+    if (uniqueTickers.length === 0) {
+      alert("No stock/ETF tickers found to fetch history for (options were skipped).");
+      setIsFetchingHistory(false);
+      return;
+    }
 
+    const newHistory = { ...historicalPrices };
+    const failedTickers = [];
+
+    for (let cleanTicker of uniqueTickers) {
+      const fetchUrl = import.meta.env.PROD 
+        ? `/api/yahoo/${cleanTicker}?interval=1d&range=1y` 
+        : `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${cleanTicker}?interval=1d&range=1y`)}`;
+
+      try {
         const res = await fetch(fetchUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
         const data = await res.json();
 
         if (data.chart && data.chart.result && data.chart.result.length > 0) {
@@ -748,18 +765,25 @@ export default function App() {
             }
           }
           newHistory[cleanTicker] = priceMap;
+        } else {
+          failedTickers.push(`${cleanTicker} (no data)`);
         }
-        await new Promise(r => setTimeout(r, 300));
+      } catch (err) {
+        console.error(`Failed to fetch ${cleanTicker}:`, err.message);
+        failedTickers.push(`${cleanTicker} (${err.message})`);
       }
 
-      setHistoricalPrices(newHistory);
-      localStorage.setItem(`trade_journal_history_${selectedPortfolio}`, JSON.stringify(newHistory));
-      alert("Historical prices successfully downloaded and cached!");
-    } catch (err) {
-      console.error("Error fetching historical prices:", err);
-      alert("Failed to download historical prices.");
-    } finally {
-      setIsFetchingHistory(false);
+      await new Promise(r => setTimeout(r, 500));
+    }
+
+    setHistoricalPrices(newHistory);
+    localStorage.setItem(`trade_journal_history_${selectedPortfolio}`, JSON.stringify(newHistory));
+    setIsFetchingHistory(false);
+
+    if (failedTickers.length > 0) {
+      alert(`Stocks cached, but failed for:\n- ${failedTickers.join('\n- ')}`);
+    } else {
+      alert(`Successfully cached historical prices for ${uniqueTickers.length} stock(s)! (Options skipped)`);
     }
   };
 

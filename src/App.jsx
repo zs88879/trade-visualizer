@@ -113,6 +113,9 @@ export default function App() {
   const [advancedStats, setAdvancedStats] = useState({ maxDD: 0, maxWinStreak: 0, maxLossStreak: 0, avgWinDays: 0, avgLossDays: 0 });
   const [activeTab, setActiveTab] = useState('chart');
 
+  const [isMissingHistoryModalOpen, setIsMissingHistoryModalOpen] = useState(false);
+  const [missingHistoryTickers, setMissingHistoryTickers] = useState([]);
+
   const [expandedMonth, setExpandedMonth] = useState(null);
   const [expandedSortConfig, setExpandedSortConfig] = useState({ key: 'date', direction: 'desc' }); // Default sorts by newest date
 
@@ -722,8 +725,8 @@ export default function App() {
     }
 
     setIsFetchingHistory(true);
-    
-    // Skip option tickers completely — only fetch daily history for stocks/ETFs
+
+    // Filter out options — only fetch daily history for stocks/ETFs
     const uniqueTickers = [
       ...new Set(
         trades
@@ -742,21 +745,27 @@ export default function App() {
     const failedTickers = [];
 
     for (let cleanTicker of uniqueTickers) {
-      const fetchUrl = import.meta.env.PROD 
-        ? `/api/yahoo/${cleanTicker}?interval=1d&range=1y` 
+      const fetchUrl = import.meta.env.PROD
+        ? `/api/yahoo/${cleanTicker}?interval=1d&range=1y`
         : `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${cleanTicker}?interval=1d&range=1y`)}`;
 
       try {
         const res = await fetch(fetchUrl);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
 
         const data = await res.json();
 
         if (data.chart && data.chart.result && data.chart.result.length > 0) {
           const result = data.chart.result[0];
           const timestamps = result.timestamp;
-          const closes = result.indicators.quote[0].close;
-          
+          const closes = result.indicators?.quote?.[0]?.close;
+
+          if (!timestamps || !closes || closes.length === 0) {
+            throw new Error('No price data available');
+          }
+
           const priceMap = {};
           for (let i = 0; i < timestamps.length; i++) {
             if (closes[i] !== null && closes[i] !== undefined) {
@@ -764,16 +773,22 @@ export default function App() {
               priceMap[dateStr] = closes[i];
             }
           }
+
+          if (Object.keys(priceMap).length === 0) {
+            throw new Error('No valid closing prices');
+          }
+
           newHistory[cleanTicker] = priceMap;
         } else {
-          failedTickers.push(`${cleanTicker} (no data)`);
+          failedTickers.push({ ticker: cleanTicker, reason: 'No data returned (possibly delisted)' });
         }
       } catch (err) {
-        console.error(`Failed to fetch ${cleanTicker}:`, err.message);
-        failedTickers.push(`${cleanTicker} (${err.message})`);
+        console.warn(`Skipping ${cleanTicker}: ${err.message}`);
+        failedTickers.push({ ticker: cleanTicker, reason: err.message });
       }
 
-      await new Promise(r => setTimeout(r, 500));
+      // Small delay to avoid proxy rate limits
+      await new Promise(r => setTimeout(r, 400));
     }
 
     setHistoricalPrices(newHistory);
@@ -781,9 +796,10 @@ export default function App() {
     setIsFetchingHistory(false);
 
     if (failedTickers.length > 0) {
-      alert(`Stocks cached, but failed for:\n- ${failedTickers.join('\n- ')}`);
+      setMissingHistoryTickers(failedTickers);
+      setIsMissingHistoryModalOpen(true);
     } else {
-      alert(`Successfully cached historical prices for ${uniqueTickers.length} stock(s)! (Options skipped)`);
+      alert(`Successfully cached historical prices for all ${uniqueTickers.length} stock(s)!`);
     }
   };
 
@@ -1645,6 +1661,39 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* MISSING PRICE HISTORY MODAL */}
+      {isMissingHistoryModalOpen && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+          <div style={{ backgroundColor: '#fff', padding: '25px', borderRadius: '8px', width: '420px', maxWidth: '90%', boxShadow: '0 10px 30px rgba(0,0,0,0.2)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', borderBottom: '2px solid #eee', paddingBottom: '10px' }}>
+              <h3 style={{ margin: 0, color: '#d32f2f' }}>Missing Price History</h3>
+              <button onClick={() => setIsMissingHistoryModalOpen(false)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: '#888' }}>&times;</button>
+            </div>
+            
+            <p style={{ fontSize: '13px', color: '#555', marginTop: 0, marginBottom: '15px' }}>
+              Valid stocks were cached successfully. The following <b>{missingHistoryTickers.length}</b> symbol(s) were skipped because no price history could be retrieved (e.g., delisted or invalid ticker):
+            </p>
+
+            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 20px 0', maxHeight: '220px', overflowY: 'auto' }}>
+              {missingHistoryTickers.map((item, idx) => (
+                <li key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', backgroundColor: '#ffebee', border: '1px solid #ffcdd2', marginBottom: '6px', borderRadius: '4px', fontSize: '13px' }}>
+                  <span style={{ fontWeight: 'bold', color: '#c62828' }}>{item.ticker}</span>
+                  <span style={{ color: '#666', fontSize: '12px' }}>{item.reason}</span>
+                </li>
+              ))}
+            </ul>
+
+            <button 
+              onClick={() => setIsMissingHistoryModalOpen(false)} 
+              style={{ width: '100%', padding: '10px', backgroundColor: '#1565c0', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
 
       {/* ENTRY METHOD CONFIG MODAL */}
       {isEntryMethodModalOpen && (

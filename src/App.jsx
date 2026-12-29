@@ -61,6 +61,43 @@ function generateOutlookAnalysis(ticker, newsItems) {
 function getEasternDateString() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 }
+
+function calculateSMA(candleData, period) {
+  const smaData = [];
+  for (let i = period - 1; i < candleData.length; i++) {
+    let sum = 0;
+    for (let j = 0; j < period; j++) {
+      sum += candleData[i - j].close;
+    }
+    smaData.push({
+      time: candleData[i].time,
+      value: sum / period
+    });
+  }
+  return smaData;
+}
+
+function calculateEMA(candleData, period) {
+  if (candleData.length < period) return [];
+  const emaData = [];
+  const k = 2 / (period + 1);
+
+  // Seed the first EMA value with the simple average of the first `period` closes
+  let sum = 0;
+  for (let i = 0; i < period; i++) {
+    sum += candleData[i].close;
+  }
+  let prevEMA = sum / period;
+  emaData.push({ time: candleData[period - 1].time, value: prevEMA });
+
+  for (let i = period; i < candleData.length; i++) {
+    const currentEMA = (candleData[i].close - prevEMA) * k + prevEMA;
+    emaData.push({ time: candleData[i].time, value: currentEMA });
+    prevEMA = currentEMA;
+  }
+  return emaData;
+}
+
 // ------------------------------------------------
 
 export default function App() {
@@ -123,7 +160,18 @@ export default function App() {
   const chartContainerRef = useRef();
   const chartRef = useRef(null);
   const seriesRef = useRef(null);
-  const markersRef = useRef(null); 
+  const markersRef = useRef(null);
+
+  const ema9SeriesRef = useRef(null);
+  const ema21SeriesRef = useRef(null);
+  const sma50SeriesRef = useRef(null);
+  const sma200SeriesRef = useRef(null);
+
+  const [showEMA9, setShowEMA9] = useState(true);
+  const [showEMA21, setShowEMA21] = useState(true);
+  const [showSMA50, setShowSMA50] = useState(true);
+  const [showSMA200, setShowSMA200] = useState(true);
+
 
   const equityChartContainerRef = useRef();
   const equityChartRef = useRef(null);
@@ -1203,7 +1251,30 @@ export default function App() {
         layout: { background: { color: '#ffffff' }, textColor: '#333', fontSize: 10 },
         grid: { vertLines: { color: '#eee' }, horzLines: { color: '#eee' } },
       });
-      const candlestickSeries = chart.addSeries(CandlestickSeries, { upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
+      const candlestickSeries = chart.addSeries(CandlestickSeries, {
+        upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350'
+      });
+
+      const ema9Series = chart.addSeries(LineSeries, {
+        color: '#8e24aa', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false
+      });
+      const ema21Series = chart.addSeries(LineSeries, {
+        color: '#f57c00', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false
+      });
+      const sma50Series = chart.addSeries(LineSeries, {
+        color: '#1565c0', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false
+      });
+      const sma200Series = chart.addSeries(LineSeries, {
+        color: '#d32f2f', lineWidth: 2, priceLineVisible: false, lastValueVisible: false
+      });
+
+      chartRef.current = chart;
+      seriesRef.current = candlestickSeries;
+      ema9SeriesRef.current = ema9Series;
+      ema21SeriesRef.current = ema21Series;
+      sma50SeriesRef.current = sma50Series;
+      sma200SeriesRef.current = sma200Series;
+
       chartRef.current = chart; seriesRef.current = candlestickSeries;
 
       const resizeObserver = new ResizeObserver(entries => {
@@ -1213,11 +1284,16 @@ export default function App() {
       });
       resizeObserver.observe(chartContainerRef.current);
 
-      return () => { 
-        resizeObserver.disconnect(); 
-        chart.remove(); 
-        markersRef.current = null; 
+      return () => {
+        resizeObserver.disconnect();
+        chart.remove();
+        markersRef.current = null;
+        ema9SeriesRef.current = null;
+        ema21SeriesRef.current = null;
+        sma50SeriesRef.current = null;
+        sma200SeriesRef.current = null;
       };
+
     }
   }, [isAuthenticated, activeTab]);
 
@@ -1252,7 +1328,7 @@ export default function App() {
       const tickerTrades = analyzedTrades.filter((t) => t.ticker === selectedTicker);
       if (tickerTrades.length === 0) return;
       try {
-        const fetchUrl = import.meta.env.PROD ? `/api/yahoo/${selectedTicker}?interval=1d&range=1y` : `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${selectedTicker}?interval=1d&range=1y`)}`;
+        const fetchUrl = import.meta.env.PROD ? `/api/yahoo/${selectedTicker}?interval=1d&range=2y` : `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${selectedTicker}?interval=1d&range=1y`)}`;
         const response = await fetch(fetchUrl); const data = await response.json();
         if (data.chart && data.chart.result && data.chart.result.length > 0) {
           const result = data.chart.result[0]; const timestamps = result.timestamp; const quote = result.indicators.quote[0];
@@ -1270,6 +1346,19 @@ export default function App() {
           }
           realHistoricalData.sort((a, b) => new Date(a.time) - new Date(b.time)); 
           seriesRef.current.setData(realHistoricalData);
+          if (ema9SeriesRef.current) {
+            ema9SeriesRef.current.setData(showEMA9 ? calculateEMA(realHistoricalData, 9) : []);
+          }
+          if (ema21SeriesRef.current) {
+            ema21SeriesRef.current.setData(showEMA21 ? calculateEMA(realHistoricalData, 21) : []);
+          }
+          if (sma50SeriesRef.current) {
+            sma50SeriesRef.current.setData(showSMA50 ? calculateSMA(realHistoricalData, 50) : []);
+          }
+          if (sma200SeriesRef.current) {
+            sma200SeriesRef.current.setData(showSMA200 ? calculateSMA(realHistoricalData, 200) : []);
+          }
+
         }
         
         const markers = tickerTrades.map((trade) => {
@@ -1282,7 +1371,8 @@ export default function App() {
     };
 
     fetchMarketData();
-  }, [selectedTicker, analyzedTrades, activeTab]);
+  }, [selectedTicker, analyzedTrades, activeTab, showEMA9, showEMA21, showSMA50, showSMA200]);
+
 
   const handleCalcTickerBlur = async () => {
     if (!calcTicker) return; setIsFetchingPrice(true); setCalcHighOfDay(null); setCalcLowOfDay(null);
@@ -2339,13 +2429,32 @@ export default function App() {
 
             {/* TAB: CHART */}
             <div style={{ display: activeTab === 'chart' ? 'flex' : 'none', flexDirection: 'column', flex: 1, overflow: 'hidden', paddingBottom: '15px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexShrink: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexShrink: 0, flexWrap: 'wrap', gap: '10px' }}>
                 <h3 style={{ margin: 0, fontSize: '16px' }}>{selectedTicker ? `${selectedTicker} Daily Chart` : 'Select a trade to view the chart'}</h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', color: '#8e24aa', fontWeight: 'bold' }}>
+                    <input type="checkbox" checked={showEMA9} onChange={(e) => setShowEMA9(e.target.checked)} />
+                    9 EMA
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', color: '#f57c00', fontWeight: 'bold' }}>
+                    <input type="checkbox" checked={showEMA21} onChange={(e) => setShowEMA21(e.target.checked)} />
+                    21 EMA
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', color: '#1565c0', fontWeight: 'bold' }}>
+                    <input type="checkbox" checked={showSMA50} onChange={(e) => setShowSMA50(e.target.checked)} />
+                    50 MA
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', color: '#d32f2f', fontWeight: 'bold' }}>
+                    <input type="checkbox" checked={showSMA200} onChange={(e) => setShowSMA200(e.target.checked)} />
+                    200 MA
+                  </label>
+                </div>
               </div>
               <div style={{ flex: 1, position: 'relative' }}>
                 <div ref={chartContainerRef} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, border: '1px solid #ddd', borderRadius: '4px' }} />
               </div>
             </div>
+
 
             {/* TAB: EQUITY CURVE */}
             <div style={{ display: activeTab === 'equityCurve' ? 'flex' : 'none', flexDirection: 'column', flex: 1, overflow: 'hidden', paddingBottom: '15px' }}>
